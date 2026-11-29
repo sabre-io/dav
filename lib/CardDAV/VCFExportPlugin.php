@@ -87,10 +87,16 @@ class VCFExportPlugin extends DAV\ServerPlugin
                 break;
         }
 
+        $displayName = null;
+        if ($node instanceof DAV\IProperties) {
+            $properties = $node->getProperties(['{DAV:}displayname']);
+            $displayName = $properties['{DAV:}displayname'] ?? null;
+        }
+
         $filename = preg_replace(
             '/[^a-zA-Z0-9-_ ]/um',
             '',
-            $node->getName()
+            $displayName ?: $node->getName()
         );
         $filename .= '-'.date('Y-m-d').$filenameExtension;
 

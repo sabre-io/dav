@@ -102,6 +102,31 @@ END:VCARD
         );
     }
 
+    public function testContentDispositionUsesDisplayName()
+    {
+        $this->carddavBackend->createAddressBook(
+            'principals/user1',
+            'original-uri',
+            ['{DAV:}displayname' => 'Renamed address book']
+        );
+        $this->carddavBackend->createCard(
+            'original-uri',
+            'card1',
+            "BEGIN:VCARD\r\nFN:Person1\r\nEND:VCARD\r\n"
+        );
+
+        $request = new HTTP\Request(
+            'GET',
+            '/addressbooks/user1/original-uri?export'
+        );
+
+        $response = $this->request($request, 200);
+        self::assertEquals(
+            'attachment; filename="Renamed address book-'.date('Y-m-d').'.vcf"',
+            $response->getHeader('Content-Disposition')
+        );
+    }
+
     public function testContentDispositionBadChars()
     {
         $this->carddavBackend->createAddressBook(

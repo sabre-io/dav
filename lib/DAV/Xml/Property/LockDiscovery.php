@@ -83,7 +83,7 @@ class LockDiscovery implements XmlSerializable
 
             if (!self::$hideLockRoot) {
                 $writer->startElement('{DAV:}lockroot');
-                $writer->writeElement('{DAV:}href', $writer->contextUri.$lock->uri);
+                $writer->writeElement('{DAV:}href', $writer->contextUri.\Sabre\HTTP\encodePath($lock->uri));
                 $writer->endElement(); // {DAV:}lockroot
             }
             $writer->writeElement('{DAV:}depth', DAV\Server::DEPTH_INFINITY == $lock->depth ? 'infinity' : $lock->depth);

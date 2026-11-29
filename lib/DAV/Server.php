@@ -252,6 +252,16 @@ class Server implements LoggerAwareInterface, EmitterInterface
             $this->httpRequest->setBaseUrl($this->getBaseUri());
             $this->invokeMethod($this->httpRequest, $this->httpResponse);
         } catch (\Throwable $e) {
+            // The exception may have been thrown before the request body was
+            // completely received. Drain it so the web server does not reset
+            // the connection and replace this response with a 500 error.
+            $body = $this->httpRequest->getBody();
+            if (is_resource($body)) {
+                while (!feof($body)) {
+                    fread($body, 1024 * 1024);
+                }
+            }
+
             try {
                 $this->emit('exception', [$e]);
             } catch (\Exception $ignore) {

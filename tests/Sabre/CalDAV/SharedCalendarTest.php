@@ -55,7 +55,7 @@ class SharedCalendarTest extends \PHPUnit\Framework\TestCase
 
     public function testGetOwner()
     {
-        self::assertEquals('principals/sharee', $this->getInstance()->getOwner());
+        self::assertEquals('principals/owner', $this->getInstance()->getOwner());
     }
 
     public function testGetACL()

@@ -45,6 +45,17 @@ class SharedCalendar extends Calendar implements ISharedCalendar
     }
 
     /**
+     * Returns the principal of the user who shared the original calendar.
+     *
+     * The instance itself belongs to the sharee, so ACLs continue to use
+     * principaluri; this owner is only the originator exposed to clients.
+     */
+    public function getOwner()
+    {
+        return $this->calendarInfo['{http://sabredav.org/ns}owner-principal'] ?? parent::getOwner();
+    }
+
+    /**
      * Updates the list of sharees.
      *
      * Every item must be a Sharee object.

@@ -1401,6 +1401,7 @@ abstract class AbstractPDOTestCase extends TestCase
             'share-access' => Plugin::ACCESS_READ,
             'read-only' => true,
             'share-resource-uri' => '/ns/share/1',
+            '{http://sabredav.org/ns}owner-principal' => 'principals/user1',
         ];
         $calendars = $backend->getCalendarsForUser('principals/user2');
 

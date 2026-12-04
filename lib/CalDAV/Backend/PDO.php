@@ -151,22 +151,24 @@ class PDO extends AbstractBackend implements SyncSupport, SubscriptionSupport, S
      */
     public function getCalendarsForUser($principalUri)
     {
-        $fields = array_values($this->propertyMap);
-        $fields[] = 'calendarid';
-        $fields[] = 'uri';
-        $fields[] = 'synctoken';
-        $fields[] = 'components';
-        $fields[] = 'principaluri';
-        $fields[] = 'transparent';
-        $fields[] = 'access';
+        $instanceFields = array_values($this->propertyMap);
+        $instanceFields[] = 'calendarid';
+        $instanceFields[] = 'uri';
+        $instanceFields[] = 'principaluri';
+        $instanceFields[] = 'transparent';
+        $instanceFields[] = 'access';
+        $fields = implode(', ', array_map(static function (string $field): string {
+            return 'calendar_instance.'.$field;
+        }, $instanceFields));
+        $fields .= ', calendar_record.synctoken, calendar_record.components, owner_instance.principaluri AS ownerprincipaluri';
 
-        // Making fields a comma-delimited list
-        $fields = implode(', ', $fields);
         $stmt = $this->pdo->prepare(<<<SQL
-SELECT {$this->calendarInstancesTableName}.id as id, $fields FROM {$this->calendarInstancesTableName}
-    LEFT JOIN {$this->calendarTableName} ON
-        {$this->calendarInstancesTableName}.calendarid = {$this->calendarTableName}.id
-WHERE principaluri = ? ORDER BY calendarorder ASC
+SELECT calendar_instance.id as id, $fields FROM {$this->calendarInstancesTableName} AS calendar_instance
+    LEFT JOIN {$this->calendarTableName} AS calendar_record ON
+        calendar_instance.calendarid = calendar_record.id
+    LEFT JOIN {$this->calendarInstancesTableName} AS owner_instance ON
+        owner_instance.calendarid = calendar_instance.calendarid AND owner_instance.access = 1
+WHERE calendar_instance.principaluri = ? ORDER BY calendar_instance.calendarorder ASC
 SQL
         );
         $stmt->execute([$principalUri]);
@@ -192,9 +194,9 @@ SQL
             $calendar['share-access'] = (int) $row['access'];
             // 1 = owner, 2 = readonly, 3 = readwrite
             if ($row['access'] > 1) {
-                // We need to find more information about the original owner.
-                // $stmt2 = $this->pdo->prepare('SELECT principaluri FROM ' . $this->calendarInstancesTableName . ' WHERE access = 1 AND id = ?');
-                // $stmt2->execute([$row['id']]);
+                if (!empty($row['ownerprincipaluri'])) {
+                    $calendar['{http://sabredav.org/ns}owner-principal'] = $row['ownerprincipaluri'];
+                }
 
                 // read-only is for backwards compatibility. Might go away in
                 // the future.

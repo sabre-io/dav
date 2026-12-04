@@ -348,6 +348,24 @@ class ServerSimpleTest extends AbstractServerTestCase
         throw new Exception('Hola');
     }
 
+
+    public function testExceptionDrainsRequestBody()
+    {
+        $body = fopen('php://temp', 'r+');
+        fwrite($body, str_repeat('x', 2048));
+        rewind($body);
+
+        $this->server->httpRequest = new HTTP\Request('PUT', '/', [], $body);
+        $this->server->on('beforeMethod:*', function (): void {
+            throw new Exception\NotAuthenticated('Authentication required');
+        });
+        $this->server->exec();
+
+        self::assertTrue(feof($body));
+        self::assertEquals(401, $this->response->getStatus());
+        fclose($body);
+    }
+
     public function testReportNotFound()
     {
         $serverVars = [

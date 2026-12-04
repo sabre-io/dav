@@ -256,6 +256,16 @@ class Server implements LoggerAwareInterface, EmitterInterface
                 $this->emit('exception', [$e]);
             } catch (\Exception $ignore) {
             }
+
+            if ($e instanceof Exception\NotAuthenticated && !$this->debugExceptions) {
+                $this->httpResponse->setStatus($e->getHTTPCode());
+                $this->httpResponse->setHeaders($e->getHTTPHeaders($this));
+                $this->httpResponse->setBody('');
+                $this->sapi->sendResponse($this->httpResponse);
+
+                return;
+            }
+
             $DOM = new \DOMDocument('1.0', 'utf-8');
             $DOM->formatOutput = true;
 

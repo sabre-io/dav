@@ -348,6 +348,46 @@ class ServerSimpleTest extends AbstractServerTestCase
         throw new Exception('Hola');
     }
 
+
+    public function testNotAuthenticatedHasNoErrorBodyWithoutDebug()
+    {
+        $serverVars = [
+            'REQUEST_URI' => '/',
+            'REQUEST_METHOD' => 'GET',
+        ];
+
+        $httpRequest = HTTP\Sapi::createFromServerArray($serverVars);
+        $this->server->debugExceptions = false;
+        $this->server->httpRequest = $httpRequest;
+        $this->server->on('beforeMethod:*', function (): void {
+            throw new Exception\NotAuthenticated('Authentication required');
+        });
+        $this->server->exec();
+
+        self::assertEquals(401, $this->response->getStatus());
+        self::assertSame('', $this->response->getBodyAsString());
+        self::assertFalse($this->response->hasHeader('Content-Type'));
+    }
+
+    public function testNotAuthenticatedHasErrorBodyWithDebug()
+    {
+        $serverVars = [
+            'REQUEST_URI' => '/',
+            'REQUEST_METHOD' => 'GET',
+        ];
+
+        $httpRequest = HTTP\Sapi::createFromServerArray($serverVars);
+        $this->server->httpRequest = $httpRequest;
+        $this->server->on('beforeMethod:*', function (): void {
+            throw new Exception\NotAuthenticated('Authentication required');
+        });
+        $this->server->exec();
+
+        self::assertEquals(401, $this->response->getStatus());
+        self::assertStringContainsString('Sabre\\DAV\\Exception\\NotAuthenticated', $this->response->getBodyAsString());
+        self::assertTrue($this->response->hasHeader('Content-Type'));
+    }
+
     public function testReportNotFound()
     {
         $serverVars = [

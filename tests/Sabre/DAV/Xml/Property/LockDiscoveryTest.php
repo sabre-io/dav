@@ -46,6 +46,23 @@ class LockDiscoveryTest extends AbstractXmlTestCase
 ', $xml);
     }
 
+
+    public function testSerializeEncodesLockRootUri()
+    {
+        $lock = new LockInfo();
+        $lock->scope = LockInfo::EXCLUSIVE;
+        $lock->depth = 0;
+        $lock->uri = 'Verträge/Q3 report.docx';
+
+        $prop = new LockDiscovery([$lock]);
+        $xml = $this->write(['{DAV:}root' => $prop]);
+
+        self::assertStringContainsString(
+            '<d:href>/Vertr%c3%a4ge/Q3%20report.docx</d:href>',
+            $xml
+        );
+    }
+
     public function testSerializeShared()
     {
         $lock = new LockInfo();

@@ -552,6 +552,83 @@ ICS;
         ];
     }
 
+    public function testPartStatSetByOrganizerIsKept()
+    {
+        // The organizer moves the event and sets the PARTSTAT of user2 in
+        // the same change. Only the unchanged PARTSTAT of the other attendee
+        // is reset.
+        $other = 'ATTENDEE;PARTSTAT=ACCEPTED:mailto:other@example.org';
+        $old = $this->event('DTSTART:20261005T100000Z', $other);
+        $new = str_replace(
+            'PARTSTAT=ACCEPTED:mailto:user2',
+            'PARTSTAT=TENTATIVE:mailto:user2',
+            $this->event('DTSTART:20261005T120000Z', $other)
+        );
+
+        $result = $this->reschedule($old, $new);
+
+        self::assertPartStat('TENTATIVE', $result['organizer']);
+        self::assertPartStat('NEEDS-ACTION', $result['organizer'], 'mailto:other@example.org');
+    }
+
+    public function testPartStatSetByOrganizerInMovedOccurrenceIsKept()
+    {
+        $master = $this->event('DTSTART:20261005T100000Z', 'DTEND:20261005T110000Z', 'RRULE:FREQ=DAILY;COUNT=3');
+        $occurrence = str_replace(
+            'PARTSTAT=ACCEPTED:mailto:user2',
+            'PARTSTAT=DECLINED:mailto:user2',
+            $this->event('RECURRENCE-ID:20261006T100000Z', 'DTSTART:20261006T120000Z', 'DTEND:20261006T130000Z')
+        );
+
+        $result = $this->reschedule($master, $master.$occurrence);
+
+        self::assertPartStat('DECLINED', $result['organizer'], 'mailto:user2.sabredav@sabredav.org', '20261006T100000Z');
+        self::assertPartStat('ACCEPTED', $result['organizer']);
+    }
+
+    public function testDeclinedOccurrenceIsResetWhenMoved()
+    {
+        // user2 declined only this occurrence. The organizer moves it and
+        // sends the old PARTSTAT along, so it is reset.
+        $master = $this->event('DTSTART:20261005T100000Z', 'DTEND:20261005T110000Z', 'RRULE:FREQ=DAILY;COUNT=10');
+        $declined = fn (string ...$properties) => str_replace('PARTSTAT=ACCEPTED', 'PARTSTAT=DECLINED', $this->event(...$properties));
+        $oldOccurrence = $declined('RECURRENCE-ID:20261007T100000Z', 'DTSTART:20261007T100000Z', 'DTEND:20261007T110000Z');
+        $newOccurrence = $declined('RECURRENCE-ID:20261007T100000Z', 'DTSTART:20261007T140000Z', 'DTEND:20261007T150000Z');
+
+        $result = $this->reschedule($master.$oldOccurrence, $master.$newOccurrence);
+
+        self::assertPartStat('NEEDS-ACTION', $result['organizer'], 'mailto:user2.sabredav@sabredav.org', '20261007T100000Z');
+    }
+
+    public function testDeclinedOccurrenceIsResetWhenSeriesMoves()
+    {
+        // Like above, but the whole series moves two hours later and the
+        // client writes the RECURRENCE-ID for the new series time.
+        $declined = fn (string ...$properties) => str_replace('PARTSTAT=ACCEPTED', 'PARTSTAT=DECLINED', $this->event(...$properties));
+        $oldSeries = $this->event('DTSTART:20261005T100000Z', 'DTEND:20261005T110000Z', 'RRULE:FREQ=DAILY;COUNT=10');
+        $oldOccurrence = $declined('RECURRENCE-ID:20261007T100000Z', 'DTSTART:20261007T140000Z', 'DTEND:20261007T150000Z');
+        $newSeries = $this->event('DTSTART:20261005T120000Z', 'DTEND:20261005T130000Z', 'RRULE:FREQ=DAILY;COUNT=10');
+        $newOccurrence = $declined('RECURRENCE-ID:20261007T120000Z', 'DTSTART:20261007T130000Z', 'DTEND:20261007T140000Z');
+
+        $result = $this->reschedule($oldSeries.$oldOccurrence, $newSeries.$newOccurrence);
+
+        self::assertPartStat('NEEDS-ACTION', $result['organizer']);
+        self::assertPartStat('NEEDS-ACTION', $result['organizer'], 'mailto:user2.sabredav@sabredav.org', '20261007T120000Z');
+    }
+
+    public function testPartStatOfNewAttendeeIsKept()
+    {
+        // The organizer adds an attendee with a PARTSTAT while moving the
+        // event. This was set in the same change, so it is kept.
+        $result = $this->reschedule(
+            $this->event('DTSTART:20261005T100000Z'),
+            $this->event('DTSTART:20261005T120000Z', 'ATTENDEE;PARTSTAT=ACCEPTED:mailto:other@example.org')
+        );
+
+        self::assertPartStat('NEEDS-ACTION', $result['organizer']);
+        self::assertPartStat('ACCEPTED', $result['organizer'], 'mailto:other@example.org');
+    }
+
     public function testAttendeeChangeDoesNotReset()
     {
         // user2 is an attendee and changes its own copy. Only the organizer

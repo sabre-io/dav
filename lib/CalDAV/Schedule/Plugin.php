@@ -644,7 +644,8 @@ class Plugin extends ServerPlugin
 
     /**
      * Sets PARTSTAT to NEEDS-ACTION for every attendee, except the organizer,
-     * in each event that the organizer moved to another time.
+     * in each event that the organizer moved to another time. A PARTSTAT that
+     * the organizer changed at the same time is kept.
      *
      * Attendees then have to accept or decline the new time again.
      * See RFC 6638, Section 3.2.8.
@@ -678,6 +679,7 @@ class Plugin extends ServerPlugin
                 continue;
             }
 
+            $oldPartStats = $this->getPartStats($this->findOldEvent($event, $oldEvents, $newMaster));
             foreach ($event->select('ATTENDEE') as $attendee) {
                 // Do not touch the organizer, who may also be an attendee.
                 if (in_array($attendee->getNormalizedValue(), $addresses)) {
@@ -687,9 +689,66 @@ class Plugin extends ServerPlugin
                 if (isset($attendee['SCHEDULE-AGENT']) && 'SERVER' !== strtoupper((string) $attendee['SCHEDULE-AGENT'])) {
                     continue;
                 }
+                // Keep a PARTSTAT that the organizer set in this change.
+                if (($oldPartStats[$attendee->getNormalizedValue()] ?? null) !== $this->getPartStat($attendee)) {
+                    continue;
+                }
                 $attendee['PARTSTAT'] = 'NEEDS-ACTION';
             }
         }
+    }
+
+    /**
+     * Returns the version of an event from before the change.
+     *
+     * If the series moved, the client may have moved the RECURRENCE-ID of an
+     * occurrence with it. For a new occurrence, this is the series.
+     *
+     * This is a guess: if the series moves by exactly its interval, or to
+     * another day, the wrong event or the series may be returned.
+     *
+     * @param VEvent[] $oldEvents the events before the change, by RECURRENCE-ID
+     */
+    protected function findOldEvent(VEvent $event, array $oldEvents, ?VEvent $newMaster): ?VEvent
+    {
+        $oldMaster = $oldEvents['master'] ?? null;
+        try {
+            $key = $this->getRecurrenceKey($event);
+            if (isset($oldEvents[$key])) {
+                return $oldEvents[$key];
+            }
+            if (is_int($key) && isset($oldMaster->DTSTART, $newMaster->DTSTART)) {
+                $shift = $newMaster->DTSTART->getDateTime()->getTimestamp() - $oldMaster->DTSTART->getDateTime()->getTimestamp();
+                if (isset($oldEvents[$key - $shift])) {
+                    return $oldEvents[$key - $shift];
+                }
+            }
+        } catch (VObject\InvalidDataException $e) {
+        }
+
+        return $oldMaster;
+    }
+
+    /**
+     * Returns the PARTSTAT of each attendee of an event, by address.
+     *
+     * @return array<string, string>
+     */
+    protected function getPartStats(?VEvent $event): array
+    {
+        $partStats = [];
+        if ($event) {
+            foreach ($event->select('ATTENDEE') as $attendee) {
+                $partStats[$attendee->getNormalizedValue()] = $this->getPartStat($attendee);
+            }
+        }
+
+        return $partStats;
+    }
+
+    protected function getPartStat(VObject\Property $attendee): string
+    {
+        return isset($attendee['PARTSTAT']) ? strtoupper((string) $attendee['PARTSTAT']) : 'NEEDS-ACTION';
     }
 
     /**

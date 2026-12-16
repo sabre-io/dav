@@ -619,7 +619,7 @@ class Server implements LoggerAwareInterface, EmitterInterface
      * If the second offset is null, it should be treated as the offset of the last byte of the entity
      * If the first offset is null, the second offset should be used to retrieve the last x bytes of the entity
      *
-     * @return int[]|null
+     * @return (int|float)[]|null
      */
     public function getHTTPRange()
     {
@@ -645,9 +645,22 @@ class Server implements LoggerAwareInterface, EmitterInterface
         }
 
         return [
-            '' !== $matches[1] ? (int) $matches[1] : null,
-            '' !== $matches[2] ? (int) $matches[2] : null,
+            '' !== $matches[1] ? self::rangeOffset($matches[1]) : null,
+            '' !== $matches[2] ? self::rangeOffset($matches[2]) : null,
         ];
+    }
+
+    /**
+     * Parses one byte offset of the Range header.
+     *
+     * On 32-bit PHP an (int) cast saturates at PHP_INT_MAX, so byte offsets
+     * beyond that are kept as float instead (exact up to 2^53).
+     *
+     * @return int|float
+     */
+    private static function rangeOffset(string $value)
+    {
+        return (float) $value > (float) PHP_INT_MAX ? (float) $value : (int) $value;
     }
 
     /**

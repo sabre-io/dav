@@ -172,14 +172,29 @@ class CorePlugin extends ServerPlugin
             // Streams may advertise themselves as seekable, but still not
             // actually allow fseek.  We'll manually go forward in the stream
             // if fseek failed.
-            if (!stream_get_meta_data($body)['seekable'] || -1 === fseek($body, $start, SEEK_SET)) {
-                $consumeBlock = 8192;
-                for ($consumed = 0; $start - $consumed > 0;) {
+            //
+            // On 32-bit PHP fseek() only accepts offsets up to PHP_INT_MAX:
+            // seek there first and read-discard the rest, keeping every
+            // counter as float to avoid the 32-bit overflow.
+            $seekOffset = min($start, (float) PHP_INT_MAX);
+            if (!stream_get_meta_data($body)['seekable'] || -1 === fseek($body, (int) $seekOffset, SEEK_SET)) {
+                $seekOffset = 0.0;
+            }
+            // Discard in 1 MiB steps: past PHP_INT_MAX the whole prefix is
+            // read sequentially and the per-iteration overhead lands
+            // directly in the response time of suffix ranges.
+            $consumeBlock = 1048576;
+            for ($consumed = $seekOffset; $start - $consumed > 0;) {
+                $chunk = fread($body, (int) min($start - $consumed, (float) $consumeBlock));
+                if (false === $chunk || '' === $chunk) {
                     if (feof($body)) {
                         throw new Exception\RequestedRangeNotSatisfiable('The start offset ('.$start.') exceeded the size of the entity ('.$consumed.')');
                     }
-                    $consumed += strlen(fread($body, min($start - $consumed, $consumeBlock)));
+                    // An empty read before feof signals a broken stream:
+                    // fail the request instead of spinning forever.
+                    throw new Exception('Reading the entity stream failed after '.$consumed.' bytes');
                 }
+                $consumed += strlen($chunk);
             }
 
             $response->setHeader('Content-Length', $end - $start + 1);

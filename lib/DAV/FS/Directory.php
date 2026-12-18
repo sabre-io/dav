@@ -75,7 +75,9 @@ class Directory extends Node implements DAV\ICollection, DAV\IQuota
     {
         $path = $this->path.'/'.$name;
 
-        if (!file_exists($path)) {
+        // file_exists() follows symlinks and returns false when their target
+        // does not exist, but the symlink itself is still a directory entry.
+        if (!file_exists($path) && !is_link($path)) {
             throw new DAV\Exception\NotFound('File with name '.$path.' could not be located');
         }
         if (is_dir($path)) {
@@ -116,7 +118,7 @@ class Directory extends Node implements DAV\ICollection, DAV\IQuota
     {
         $path = $this->path.'/'.$name;
 
-        return file_exists($path);
+        return file_exists($path) || is_link($path);
     }
 
     /**

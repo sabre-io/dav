@@ -804,6 +804,11 @@ class Plugin extends DAV\ServerPlugin
         }
         $output = null;
         try {
+            if (VObject\Document::UNKNOWN === $input->getDocumentType()) {
+                // Without a known VERSION there is nothing to convert from. A
+                // single such card must not fail the whole request.
+                return 'jcard' === $target ? json_encode($input) : $data;
+            }
             switch ($target) {
                 default:
                 case 'vcard3':

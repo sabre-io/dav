@@ -98,4 +98,20 @@ class PluginTest extends AbstractPluginTestCase
         $this->plugin->httpAfterGet($request, $response);
         self::assertTrue(true);
     }
+
+    public function testGetCardWithoutVersion()
+    {
+        $card = "BEGIN:VCARD\nFN:No Version\nUID:67890\nEND:VCARD";
+        $this->backend->createCard('foo', 'noversion', $card);
+
+        $request = new \Sabre\HTTP\Request('GET', '/addressbooks/user1/book1/noversion');
+        $response = new \Sabre\HTTP\Response();
+        $this->server->httpRequest = $request;
+        $this->server->httpResponse = $response;
+
+        $this->server->exec();
+
+        self::assertEquals(200, $response->getStatus(), $response->getBodyAsString());
+        self::assertSame($card, $response->getBodyAsString());
+    }
 }

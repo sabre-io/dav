@@ -348,4 +348,48 @@ class AddressBookQueryTest extends AbstractPluginTestCase
             ],
         ], $result);
     }
+
+    public function testQueryCardWithoutVersion()
+    {
+        $this->backend->createCard('bar', 'noversion', "BEGIN:VCARD\nFN:No Version\nNOTE:x\nUID:67890\nEND:VCARD");
+
+        $request = new HTTP\Request(
+            'REPORT',
+            '/addressbooks/user1/book3',
+            ['Depth' => '1']
+        );
+
+        $request->setBody(
+            '<?xml version="1.0"?>
+<c:addressbook-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav">
+    <d:prop>
+      <c:address-data>
+        <c:prop name="UID" />
+      </c:address-data>
+    </d:prop>
+    <c:filter>
+        <c:prop-filter name="uid" />
+    </c:filter>
+</c:addressbook-query>'
+        );
+
+        $response = new HTTP\Response();
+
+        $this->server->httpRequest = $request;
+        $this->server->httpResponse = $response;
+
+        $this->server->exec();
+
+        $bodyAsString = $response->getBodyAsString();
+        self::assertEquals(207, $response->getStatus(), 'Incorrect status code. Full response body:'.$bodyAsString);
+
+        $client = new DAV\Client(['baseUri' => '/']);
+        $result = $client->parseMultiStatus($bodyAsString);
+
+        self::assertCount(2, $result);
+        self::assertSame(
+            "BEGIN:VCARD\r\nFN:No Version\r\nUID:67890\r\nEND:VCARD\r\n",
+            $result['/addressbooks/user1/book3/noversion'][200]['{urn:ietf:params:xml:ns:carddav}address-data']
+        );
+    }
 }

@@ -136,6 +136,7 @@ class ServerRangeTest extends \Sabre\AbstractDAVServerTestCase
         $response = $this->request($request);
 
         self::assertEquals(416, $response->getStatus());
+        self::assertSame('bytes */13', $response->getHeader('Content-Range'));
     }
 
     /**
@@ -147,6 +148,16 @@ class ServerRangeTest extends \Sabre\AbstractDAVServerTestCase
         $response = $this->request($request);
 
         self::assertEquals(416, $response->getStatus());
+        self::assertSame('bytes */13', $response->getHeader('Content-Range'));
+    }
+
+    public function testZeroLengthSuffix()
+    {
+        $request = new HTTP\Request('GET', '/files/test.txt', ['Range' => 'bytes=-0']);
+        $response = $this->request($request);
+
+        self::assertSame(416, $response->getStatus());
+        self::assertSame('bytes */13', $response->getHeader('Content-Range'));
     }
 
     public function testNonSeekableStream()

@@ -18,6 +18,21 @@ use Sabre\DAV;
  */
 class RequestedRangeNotSatisfiable extends DAV\Exception
 {
+    private $length;
+
+    public static function withLength(string $message, $length): self
+    {
+        $exception = new self($message);
+        $exception->length = $length;
+
+        return $exception;
+    }
+
+    public function getHTTPHeaders(DAV\Server $server)
+    {
+        return null === $this->length ? [] : ['Content-Range' => 'bytes */'.$this->length];
+    }
+
     /**
      * returns the http statuscode for this exception.
      *

@@ -152,15 +152,18 @@ class CorePlugin extends ServerPlugin
                 $start = $range[0];
                 $end = $range[1] ?: $nodeSize - 1;
                 if ($start >= $nodeSize) {
-                    throw new Exception\RequestedRangeNotSatisfiable('The start offset ('.$range[0].') exceeded the size of the entity ('.$nodeSize.')');
+                    throw Exception\RequestedRangeNotSatisfiable::withLength('The start offset ('.$range[0].') exceeded the size of the entity ('.$nodeSize.')', $nodeSize);
                 }
                 if ($end < $start) {
-                    throw new Exception\RequestedRangeNotSatisfiable('The end offset ('.$range[1].') is lower than the start offset ('.$range[0].')');
+                    throw Exception\RequestedRangeNotSatisfiable::withLength('The end offset ('.$range[1].') is lower than the start offset ('.$range[0].')', $nodeSize);
                 }
                 if ($end >= $nodeSize) {
                     $end = $nodeSize - 1;
                 }
             } else {
+                if (0 === $range[1]) {
+                    throw Exception\RequestedRangeNotSatisfiable::withLength('The suffix length is zero', $nodeSize);
+                }
                 $start = $nodeSize - $range[1];
                 $end = $nodeSize - 1;
 

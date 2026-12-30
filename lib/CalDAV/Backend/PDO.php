@@ -595,36 +595,44 @@ SQL
             throw new DAV\Exception\BadRequest('Calendar objects must have a VJOURNAL, VEVENT or VTODO component');
         }
         if ('VEVENT' === $componentType) {
-            $firstOccurence = $component->DTSTART->getDateTime()->getTimeStamp();
-            // Finding the last occurence is a bit harder
-            if (!isset($component->RRULE)) {
-                if (isset($component->DTEND)) {
-                    $lastOccurence = $component->DTEND->getDateTime()->getTimeStamp();
-                } elseif (isset($component->DURATION)) {
-                    $endDate = clone $component->DTSTART->getDateTime();
-                    $endDate = $endDate->add(VObject\DateTimeParser::parse($component->DURATION->getValue()));
-                    $lastOccurence = $endDate->getTimeStamp();
-                } elseif (!$component->DTSTART->hasTime()) {
-                    $endDate = clone $component->DTSTART->getDateTime();
-                    $endDate = $endDate->modify('+1 day');
-                    $lastOccurence = $endDate->getTimeStamp();
-                } else {
-                    $lastOccurence = $firstOccurence;
-                }
-            } else {
-                $it = new VObject\Recur\EventIterator($vObject, (string) $component->UID);
-                $maxDate = new \DateTime(self::MAX_DATE);
-                if ($it->isInfinite()) {
-                    $lastOccurence = $maxDate->getTimeStamp();
-                } else {
-                    $end = $it->getDtEnd();
-                    while ($it->valid() && $end < $maxDate) {
-                        $end = $it->getDtEnd();
-                        $it->next();
+            // Overridden instances can start before or end after all others.
+            $starts = [];
+            $ends = [];
+            foreach ($vObject->VEVENT as $event) {
+                $start = $event->DTSTART->getDateTime()->getTimeStamp();
+                $starts[] = $start;
+                // Finding the last occurence is a bit harder
+                if (!isset($event->RRULE)) {
+                    if (isset($event->DTEND)) {
+                        $ends[] = $event->DTEND->getDateTime()->getTimeStamp();
+                    } elseif (isset($event->DURATION)) {
+                        $endDate = clone $event->DTSTART->getDateTime();
+                        $endDate = $endDate->add(VObject\DateTimeParser::parseDuration($event->DURATION->getValue()));
+                        $ends[] = $endDate->getTimeStamp();
+                    } elseif (!$event->DTSTART->hasTime()) {
+                        $endDate = clone $event->DTSTART->getDateTime();
+                        $endDate = $endDate->modify('+1 day');
+                        $ends[] = $endDate->getTimeStamp();
+                    } else {
+                        $ends[] = $start;
                     }
-                    $lastOccurence = $end->getTimeStamp();
+                } elseif (!isset($it)) {
+                    $it = new VObject\Recur\EventIterator($vObject, (string) $event->UID);
+                    $maxDate = new \DateTime(self::MAX_DATE);
+                    if ($it->isInfinite()) {
+                        $ends[] = $maxDate->getTimeStamp();
+                    } else {
+                        $end = $it->getDtEnd();
+                        while ($it->valid() && $end < $maxDate) {
+                            $end = max($end, $it->getDtEnd());
+                            $it->next();
+                        }
+                        $ends[] = $end->getTimeStamp();
+                    }
                 }
             }
+            $firstOccurence = min($starts);
+            $lastOccurence = max($ends);
 
             // Ensure Occurence values are positive
             if ($firstOccurence < 0) {

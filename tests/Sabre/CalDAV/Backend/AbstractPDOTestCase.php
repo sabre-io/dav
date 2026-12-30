@@ -514,6 +514,73 @@ abstract class AbstractPDOTestCase extends TestCase
 
     /**
      * @depends testCreateCalendarObject
+     *
+     * @dataProvider overriddenInstanceProvider
+     */
+    public function testCreateCalendarObjectOverriddenInstance(string $override, bool $overrideFirst, string $first, string $last)
+    {
+        $backend = new PDO($this->pdo);
+        $returnedId = $backend->createCalendar('principals/user2', 'somerandomid', []);
+
+        $master = "BEGIN:VEVENT\r\nUID:foo\r\nDTSTART:20120110T100000Z\r\nDTEND:20120110T110000Z\r\nRRULE:FREQ=DAILY;COUNT=10\r\nEND:VEVENT\r\n";
+        $override = "BEGIN:VEVENT\r\nUID:foo\r\n".$override."END:VEVENT\r\n";
+        $object = "BEGIN:VCALENDAR\r\n".($overrideFirst ? $override.$master : $master.$override)."END:VCALENDAR\r\n";
+
+        $backend->createCalendarObject($returnedId, 'random-id', $object);
+
+        $result = $this->pdo->query('SELECT firstoccurence, lastoccurence FROM calendarobjects WHERE uri = \'random-id\'');
+        $row = $result->fetch(\PDO::FETCH_ASSOC);
+
+        self::assertEquals([
+            'firstoccurence' => strtotime($first),
+            'lastoccurence' => strtotime($last),
+        ], $row);
+    }
+
+    public static function overriddenInstanceProvider(): array
+    {
+        $within = "RECURRENCE-ID:20120115T100000Z\r\nDTSTART:20120115T120000Z\r\nDTEND:20120115T130000Z\r\n";
+        $lastMoved = "RECURRENCE-ID:20120119T100000Z\r\nDTSTART:20120111T150000Z\r\nDTEND:20120111T160000Z\r\n";
+        $lastWithinPrevious = "RECURRENCE-ID:20120119T100000Z\r\nDTSTART:20120118T101500Z\r\nDTEND:20120118T103000Z\r\n";
+        $before = "RECURRENCE-ID:20120110T100000Z\r\nDTSTART:20120109T100000Z\r\nDTEND:20120109T110000Z\r\n";
+        $after = "RECURRENCE-ID:20120119T100000Z\r\nDTSTART:20120125T100000Z\r\nDTEND:20120125T110000Z\r\n";
+        $longer = "RECURRENCE-ID:20120115T100000Z\r\nDTSTART:20120115T100000Z\r\nDURATION:P10D\r\n";
+
+        return [
+            'within the series, override first' => [$within, true, '2012-01-10 10:00:00', '2012-01-19 11:00:00'],
+            'last instance within the series' => [$lastMoved, false, '2012-01-10 10:00:00', '2012-01-18 11:00:00'],
+            'last instance within the previous one' => [$lastWithinPrevious, false, '2012-01-10 10:00:00', '2012-01-18 11:00:00'],
+            'before the series' => [$before, false, '2012-01-09 10:00:00', '2012-01-19 11:00:00'],
+            'before the series, override first' => [$before, true, '2012-01-09 10:00:00', '2012-01-19 11:00:00'],
+            'after the series' => [$after, false, '2012-01-10 10:00:00', '2012-01-25 11:00:00'],
+            'after the series, override first' => [$after, true, '2012-01-10 10:00:00', '2012-01-25 11:00:00'],
+            'ends after the series' => [$longer, false, '2012-01-10 10:00:00', '2012-01-25 10:00:00'],
+        ];
+    }
+
+    /**
+     * @depends testCreateCalendarObject
+     */
+    public function testCreateCalendarObjectOnlyOverriddenInstances()
+    {
+        $backend = new PDO($this->pdo);
+        $returnedId = $backend->createCalendar('principals/user2', 'somerandomid', []);
+
+        $object = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:foo\r\nRECURRENCE-ID:20120115T100000Z\r\nDTSTART:20120115T100000Z\r\nDTEND:20120115T110000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:foo\r\nRECURRENCE-ID:20120112T100000Z\r\nDTSTART:20120112T100000Z\r\nDTEND:20120112T110000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+        $backend->createCalendarObject($returnedId, 'random-id', $object);
+
+        $result = $this->pdo->query('SELECT firstoccurence, lastoccurence FROM calendarobjects WHERE uri = \'random-id\'');
+        $row = $result->fetch(\PDO::FETCH_ASSOC);
+
+        self::assertEquals([
+            'firstoccurence' => strtotime('2012-01-12 10:00:00'),
+            'lastoccurence' => strtotime('2012-01-15 11:00:00'),
+        ], $row);
+    }
+
+    /**
+     * @depends testCreateCalendarObject
      */
     public function testCreateCalendarObjectTask()
     {
@@ -821,6 +888,39 @@ abstract class AbstractPDOTestCase extends TestCase
         self::assertEquals([
             'event2',
         ], $backend->calendarQuery([1, 1], $filters));
+    }
+
+    /**
+     * @depends testCreateCalendarObject
+     */
+    public function testCalendarQueryTimeRangeOverriddenInstance()
+    {
+        $backend = new PDO($this->pdo);
+        $backend->createCalendarObject([1, 1], 'event', "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:foo\r\nRECURRENCE-ID:20120110T100000Z\r\nDTSTART:20120109T100000Z\r\nDTEND:20120109T110000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:foo\r\nDTSTART:20120110T100000Z\r\nDTEND:20120110T110000Z\r\nRRULE:FREQ=DAILY;COUNT=10\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+
+        foreach (['2012-01-08' => [], '2012-01-09' => ['event'], '2012-01-15' => ['event'], '2012-01-20' => []] as $day => $expected) {
+            $start = new \DateTime($day);
+            $filters = [
+                'name' => 'VCALENDAR',
+                'comp-filters' => [
+                    [
+                        'name' => 'VEVENT',
+                        'comp-filters' => [],
+                        'prop-filters' => [],
+                        'is-not-defined' => false,
+                        'time-range' => [
+                            'start' => $start,
+                            'end' => (clone $start)->modify('+1 day'),
+                        ],
+                    ],
+                ],
+                'prop-filters' => [],
+                'is-not-defined' => false,
+                'time-range' => null,
+            ];
+
+            self::assertEquals($expected, $backend->calendarQuery([1, 1], $filters), $day);
+        }
     }
 
     public function testCalendarQueryTimeRangeEndNull()

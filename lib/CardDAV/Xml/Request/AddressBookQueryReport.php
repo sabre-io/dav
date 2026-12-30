@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sabre\CardDAV\Xml\Request;
 
 use Sabre\CardDAV\Plugin;
+use Sabre\DAV;
 use Sabre\DAV\Exception\BadRequest;
 use Sabre\Xml\Reader;
 use Sabre\Xml\XmlDeserializable;
@@ -75,6 +76,17 @@ class AddressBookQueryReport implements XmlDeserializable
     public $limit;
 
     /**
+     * The cursor the client wants to continue from.
+     *
+     * This is the value of the {http://sabredav.org/ns}cursor element inside
+     * {urn:ietf:params:xml:ns:carddav}limit, as previously returned by the
+     * server for a truncated result. null means start from the beginning.
+     *
+     * @var string|null
+     */
+    public $cursor;
+
+    /**
      * Either 'anyof' or 'allof'.
      *
      * @var string
@@ -131,6 +143,7 @@ class AddressBookQueryReport implements XmlDeserializable
             'properties' => [],
             'test' => 'anyof',
             'limit' => null,
+            'cursor' => null,
         ];
 
         if (!is_array($elems)) {
@@ -164,9 +177,18 @@ class AddressBookQueryReport implements XmlDeserializable
                     }
                     break;
                 case '{'.Plugin::NS_CARDDAV.'}limit':
+                    // An empty element has no child elements, and sets no limit.
+                    if (!is_array($elem['value'])) {
+                        break;
+                    }
                     foreach ($elem['value'] as $child) {
                         if ($child['name'] === '{'.Plugin::NS_CARDDAV.'}nresults') {
                             $newProps['limit'] = (int) $child['value'];
+                            if ($newProps['limit'] < 0) {
+                                throw new BadRequest('The {'.Plugin::NS_CARDDAV.'}nresults element must not be negative');
+                            }
+                        } elseif ($child['name'] === '{'.DAV\Server::NS_SABREDAV.'}cursor' && is_string($child['value']) && '' !== $child['value']) {
+                            $newProps['cursor'] = $child['value'];
                         }
                     }
                     break;

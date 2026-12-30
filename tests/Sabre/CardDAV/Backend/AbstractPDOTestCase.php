@@ -350,4 +350,127 @@ abstract class AbstractPDOTestCase extends TestCase
             'added' => ['card3.ics'],
         ], $result);
     }
+
+    public function testAddressBookQueryLimitAndCursor()
+    {
+        $this->backend->createCard(1, 'card2', 'card2');
+        $this->backend->createCard(1, 'card3', 'card3');
+
+        $result = $this->backend->addressBookQuery(1, [], 'anyof', 2);
+        self::assertEquals(['card1', 'card2'], $result['uris']);
+        self::assertTrue($result['truncated']);
+        self::assertIsString($result['cursor']);
+
+        $result = $this->backend->addressBookQuery(1, [], 'anyof', 2, $result['cursor']);
+        self::assertEquals([
+            'uris' => ['card3'],
+            'truncated' => false,
+            'cursor' => null,
+        ], $result);
+    }
+
+    public function testAddressBookQueryNoLimit()
+    {
+        $this->backend->createCard(1, 'card2', 'card2');
+
+        self::assertEquals([
+            'uris' => ['card1', 'card2'],
+            'truncated' => false,
+            'cursor' => null,
+        ], $this->backend->addressBookQuery(1, []));
+    }
+
+    public function testAddressBookQueryInvalidLimit()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->backend->addressBookQuery(1, [], 'anyof', 0);
+    }
+
+    public function testAddressBookQueryInvalidCursor()
+    {
+        $this->expectException(\Sabre\DAV\Exception\BadRequest::class);
+        $this->backend->addressBookQuery(1, [], 'anyof', 1, 'card1');
+    }
+
+    /**
+     * @dataProvider overflowingCursors
+     */
+    public function testAddressBookQueryOverflowingCursor($cursor)
+    {
+        $this->expectException(\Sabre\DAV\Exception\BadRequest::class);
+        $this->backend->addressBookQuery(1, [], 'anyof', 1, $cursor);
+    }
+
+    public function overflowingCursors()
+    {
+        return [['99999999999999999999'], ['01'], ['']];
+    }
+
+    public function testAddressBookQueryCursorBeyondColumnRange()
+    {
+        self::assertEquals([
+            'uris' => [],
+            'truncated' => false,
+            'cursor' => null,
+        ], $this->backend->addressBookQuery(1, [], 'anyof', 1, '99999999999'));
+    }
+
+    public function testAddressBookQueryHugeLimit()
+    {
+        $this->backend->createCard(1, 'card2', 'card2');
+
+        self::assertEquals([
+            'uris' => ['card1', 'card2'],
+            'truncated' => false,
+            'cursor' => null,
+        ], $this->backend->addressBookQuery(1, [], 'anyof', PHP_INT_MAX));
+    }
+
+    public function testAddressBookQueryLimitAboveBatchSize()
+    {
+        $expected = ['card1'];
+        $pdo = $this->getPDO();
+        $pdo->beginTransaction();
+        for ($i = 2; $i <= 1103; ++$i) {
+            $this->backend->createCard(1, 'card'.$i, 'x');
+            $expected[] = 'card'.$i;
+        }
+        $pdo->commit();
+
+        $result = $this->backend->addressBookQuery(1, [], 'anyof', 1100);
+        self::assertEquals(array_slice($expected, 0, 1100), $result['uris']);
+        self::assertTrue($result['truncated']);
+
+        $result = $this->backend->addressBookQuery(1, [], 'anyof', 1100, $result['cursor']);
+        self::assertEquals(array_slice($expected, 1100), $result['uris']);
+        self::assertFalse($result['truncated']);
+    }
+
+    public function testAddressBookQueryFilters()
+    {
+        $this->backend->deleteCard(1, 'card1');
+        $expected = [];
+        for ($i = 0; $i < 150; ++$i) {
+            if (0 === $i % 2) {
+                $this->backend->createCard(1, 'match'.$i, "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:$i\r\nFN:Match $i\r\nEND:VCARD\r\n");
+                $expected[] = 'match'.$i;
+            } else {
+                $this->backend->createCard(1, 'other'.$i, "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:$i\r\nEND:VCARD\r\n");
+            }
+        }
+        $filters = [
+            ['name' => 'fn', 'is-not-defined' => false, 'param-filters' => [], 'text-matches' => []],
+        ];
+
+        $result = $this->backend->addressBookQuery(1, $filters, 'anyof', 60);
+        self::assertEquals(array_slice($expected, 0, 60), $result['uris']);
+        self::assertTrue($result['truncated']);
+
+        $result = $this->backend->addressBookQuery(1, $filters, 'anyof', 60, $result['cursor']);
+        self::assertEquals([
+            'uris' => array_slice($expected, 60),
+            'truncated' => false,
+            'cursor' => null,
+        ], $result);
+    }
 }

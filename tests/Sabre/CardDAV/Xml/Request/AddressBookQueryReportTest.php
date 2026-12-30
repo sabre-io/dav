@@ -84,6 +84,77 @@ XML;
         );
     }
 
+    /**
+     * @dataProvider emptyLimits
+     */
+    public function testDeserializeEmptyLimit($limit)
+    {
+        $result = $this->parse('<?xml version="1.0"?>
+<c:addressbook-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav">
+    <d:prop><d:getetag /></d:prop>
+    '.$limit.'
+</c:addressbook-query>');
+
+        self::assertNull($result['value']->limit);
+        self::assertNull($result['value']->cursor);
+        self::assertEquals(['{DAV:}getetag'], $result['value']->properties);
+    }
+
+    public function emptyLimits()
+    {
+        return [['<c:limit/>'], ['<c:limit></c:limit>'], ['<c:limit> </c:limit>'], ['<c:limit>10</c:limit>']];
+    }
+
+    public function testDeserializeNegativeLimit()
+    {
+        $this->expectException(\Sabre\DAV\Exception\BadRequest::class);
+        $this->parse('<?xml version="1.0"?>
+<c:addressbook-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav">
+    <c:limit><c:nresults>-1</c:nresults></c:limit>
+</c:addressbook-query>');
+    }
+
+    public function testDeserializeCursor()
+    {
+        $xml = <<<XML
+<?xml version="1.0"?>
+<c:addressbook-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav" xmlns:s="http://sabredav.org/ns">
+    <d:prop>
+      <d:getetag />
+    </d:prop>
+    <c:limit>
+        <c:nresults>10</c:nresults>
+        <s:cursor>abc</s:cursor>
+    </c:limit>
+</c:addressbook-query>
+XML;
+
+        $result = $this->parse($xml);
+
+        self::assertEquals(10, $result['value']->limit);
+        self::assertEquals('abc', $result['value']->cursor);
+    }
+
+    public function testDeserializeEmptyCursor()
+    {
+        $xml = <<<XML
+<?xml version="1.0"?>
+<c:addressbook-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav" xmlns:s="http://sabredav.org/ns">
+    <d:prop>
+      <d:getetag />
+    </d:prop>
+    <c:limit>
+        <c:nresults>10</c:nresults>
+        <s:cursor />
+    </c:limit>
+</c:addressbook-query>
+XML;
+
+        $result = $this->parse($xml);
+
+        self::assertNull($result['value']->cursor);
+    }
+
     public function testDeserializeBadTest()
     {
         $this->expectException(\Sabre\DAV\Exception\BadRequest::class);

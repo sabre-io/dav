@@ -398,17 +398,7 @@ class Plugin extends DAV\ServerPlugin
     protected function addressbookQueryReport($report)
     {
         $depth = $this->server->getHTTPDepth(0);
-
-        if (0 == $depth) {
-            $candidateNodes = [
-                $this->server->tree->getNodeForPath($this->server->getRequestUri()),
-            ];
-            if (!$candidateNodes[0] instanceof ICard) {
-                throw new ReportNotSupported('The addressbook-query report is not supported on this url with Depth: 0');
-            }
-        } else {
-            $candidateNodes = $this->server->tree->getChildren($this->server->getRequestUri());
-        }
+        $requestUri = $this->server->getRequestUri();
 
         $contentType = $report->contentType;
         if ($report->version) {
@@ -419,13 +409,204 @@ class Plugin extends DAV\ServerPlugin
             $contentType
         );
 
-        $validNodes = [];
-        foreach ($candidateNodes as $node) {
-            if (!$node instanceof ICard) {
+        $node = $this->server->tree->getNodeForPath($requestUri);
+        if (0 != $depth && $node instanceof IAddressBookQuery) {
+            $result = $this->addressbookQueryByNode($node, $report);
+        } else {
+            $result = $this->addressbookQueryByChildren($node, $depth, $report);
+        }
+
+        foreach ($result['properties'] as &$props) {
+            if (isset($props[200]['{'.self::NS_CARDDAV.'}address-data'])) {
+                $props[200]['{'.self::NS_CARDDAV.'}address-data'] = $this->convertVCard(
+                    $props[200]['{'.self::NS_CARDDAV.'}address-data'],
+                    $vcardType,
+                    $report->addressDataProperties
+                );
+            }
+        }
+        unset($props);
+
+        $prefer = $this->server->getHTTPPrefer();
+        $minimal = 'minimal' === $prefer['return'];
+
+        $this->server->httpResponse->setStatus(207);
+        $this->server->httpResponse->setHeader('Content-Type', 'application/xml; charset=utf-8');
+        $this->server->httpResponse->setHeader('Vary', 'Brief,Prefer');
+
+        if (!$result['truncated']) {
+            $this->server->httpResponse->setBody($this->server->generateMultiStatus($result['properties'], $minimal));
+
+            return;
+        }
+
+        $this->server->httpResponse->setBody($this->generateTruncatedMultiStatus($result['properties'], $result['cursor'], $minimal));
+    }
+
+    /**
+     * Generates the multistatus body for a truncated addressbook-query.
+     *
+     * This does the same as Server::generateMultiStatus(), and adds the
+     * response that tells the client about the truncation.
+     *
+     * @param array  $fileProperties
+     * @param string $cursor
+     * @param bool   $strip404s
+     *
+     * @return string|callable
+     */
+    private function generateTruncatedMultiStatus($fileProperties, $cursor, $strip404s)
+    {
+        $this->server->emit('beforeMultiStatus', [&$fileProperties]);
+
+        // RFC 6352, section 8.6.2: a truncated result carries a 507 response
+        // for the request-URI. It also holds the cursor to continue from.
+        $responses = [];
+        foreach ($fileProperties as $props) {
+            $href = $props['href'];
+            unset($props['href']);
+            if ($strip404s) {
+                unset($props[404]);
+            }
+            $responses[] = new DAV\Xml\Element\Response(ltrim($href, '/'), $props);
+        }
+        $responses[] = new DAV\Xml\Element\CursorResponse(ltrim($this->server->getRequestUri().'/', '/'), $cursor);
+        $multiStatus = new DAV\Xml\Response\MultiStatus($responses);
+
+        if (DAV\Server::$streamMultiStatus) {
+            $writer = $this->server->xml->getWriter();
+            $writer->contextUri = $this->server->getBaseUri();
+
+            return function () use ($writer, $multiStatus) {
+                $writer->openUri('php://output');
+                $writer->startDocument();
+                $writer->writeElement('{DAV:}multistatus', $multiStatus);
+                $writer->endDocument();
+                $writer->flush();
+            };
+        }
+
+        return $this->server->xml->write('{DAV:}multistatus', $multiStatus, $this->server->getBaseUri());
+    }
+
+    /**
+     * Answers an addressbook-query by letting the addressbook select the
+     * matching cards.
+     *
+     * @param Xml\Request\AddressBookQueryReport $report
+     *
+     * @return array
+     */
+    protected function addressbookQueryByNode(IAddressBookQuery $node, $report)
+    {
+        $requestUri = $this->server->getRequestUri();
+        $queryResult = $node->addressBookQuery($report->filters, $report->test, $report->limit ?: null, $report->cursor);
+
+        $paths = [];
+        foreach ($queryResult['uris'] as $uri) {
+            $paths[] = $requestUri.'/'.$uri;
+        }
+
+        // Without a {DAV:}prop element all properties are returned, as
+        // Server::getPropertiesForPath() does.
+        $propFindType = $report->properties ? DAV\PropFind::NORMAL : DAV\PropFind::ALLPROPS;
+
+        $properties = [];
+        foreach (array_chunk($paths, 100) as $chunk) {
+            $nodes = $this->getExistingNodes($node, $chunk);
+            foreach ($chunk as $path) {
+                if (!isset($nodes[$path])) {
+                    continue;
+                }
+                $propFind = new DAV\PropFind($path, $report->properties, 0, $propFindType);
+                if ($this->server->getPropertiesByNode($propFind, $nodes[$path])) {
+                    $props = $propFind->getResultForMultiStatus();
+                    $props['href'] = $path;
+                    $properties[] = $props;
+                }
+            }
+        }
+
+        return [
+            'properties' => $properties,
+            'truncated' => $queryResult['truncated'],
+            'cursor' => $queryResult['truncated'] ? $queryResult['cursor'] : null,
+        ];
+    }
+
+    /**
+     * Returns the nodes for a list of children of an addressbook, indexed by
+     * path. Cards that were deleted in the meantime are left out.
+     *
+     * @param string[] $paths
+     *
+     * @return DAV\INode[]
+     */
+    private function getExistingNodes(IAddressBookQuery $addressBook, array $paths)
+    {
+        if ($addressBook instanceof DAV\IMultiGet) {
+            return $this->server->tree->getMultipleNodes($paths);
+        }
+
+        $nodes = [];
+        foreach ($paths as $path) {
+            try {
+                $nodes[$path] = $this->server->tree->getNodeForPath($path);
+            } catch (DAV\Exception\NotFound $e) {
                 continue;
             }
+        }
 
-            $blob = $node->get();
+        return $nodes;
+    }
+
+    /**
+     * Answers an addressbook-query by loading and filtering every child of
+     * the requested node.
+     *
+     * Cards are ordered by name. The cursor is the url-encoded name of the
+     * last returned card.
+     *
+     * @param int                                $depth
+     * @param Xml\Request\AddressBookQueryReport $report
+     *
+     * @return array
+     */
+    protected function addressbookQueryByChildren(DAV\INode $node, $depth, $report)
+    {
+        $requestUri = $this->server->getRequestUri();
+
+        if (0 == $depth) {
+            $candidateNodes = [$node];
+            if (!$node instanceof ICard) {
+                throw new ReportNotSupported('The addressbook-query report is not supported on this url with Depth: 0');
+            }
+        } else {
+            $candidateNodes = $this->server->tree->getChildren($requestUri);
+        }
+
+        $after = null;
+        if (null !== $report->cursor) {
+            $after = rawurldecode($report->cursor);
+            if (rawurlencode($after) !== $report->cursor) {
+                throw new DAV\Exception\BadRequest('Invalid cursor');
+            }
+        }
+
+        $cards = [];
+        foreach ($candidateNodes as $candidateNode) {
+            if ($candidateNode instanceof ICard && (null === $after || strcmp($candidateNode->getName(), $after) > 0)) {
+                $cards[] = $candidateNode;
+            }
+        }
+        usort($cards, function (ICard $a, ICard $b) {
+            return strcmp($a->getName(), $b->getName());
+        });
+
+        $validNodes = [];
+        $truncated = false;
+        foreach ($cards as $candidateNode) {
+            $blob = $candidateNode->get();
             if (is_resource($blob)) {
                 $blob = stream_get_contents($blob);
             }
@@ -434,40 +615,32 @@ class Plugin extends DAV\ServerPlugin
                 continue;
             }
 
-            $validNodes[] = $node;
-
             if ($report->limit && $report->limit <= count($validNodes)) {
-                // We hit the maximum number of items, we can stop now.
+                // Another match beyond the limit, we can stop now.
+                $truncated = true;
                 break;
             }
+
+            $validNodes[] = $candidateNode;
         }
 
-        $result = [];
+        $properties = [];
         foreach ($validNodes as $validNode) {
             if (0 == $depth) {
-                $href = $this->server->getRequestUri();
+                $href = $requestUri;
             } else {
-                $href = $this->server->getRequestUri().'/'.$validNode->getName();
+                $href = $requestUri.'/'.$validNode->getName();
             }
 
             list($props) = $this->server->getPropertiesForPath($href, $report->properties, 0);
-
-            if (isset($props[200]['{'.self::NS_CARDDAV.'}address-data'])) {
-                $props[200]['{'.self::NS_CARDDAV.'}address-data'] = $this->convertVCard(
-                    $props[200]['{'.self::NS_CARDDAV.'}address-data'],
-                    $vcardType,
-                    $report->addressDataProperties
-                );
-            }
-            $result[] = $props;
+            $properties[] = $props;
         }
 
-        $prefer = $this->server->getHTTPPrefer();
-
-        $this->server->httpResponse->setStatus(207);
-        $this->server->httpResponse->setHeader('Content-Type', 'application/xml; charset=utf-8');
-        $this->server->httpResponse->setHeader('Vary', 'Brief,Prefer');
-        $this->server->httpResponse->setBody($this->server->generateMultiStatus($result, 'minimal' === $prefer['return']));
+        return [
+            'properties' => $properties,
+            'truncated' => $truncated,
+            'cursor' => $truncated ? rawurlencode(end($validNodes)->getName()) : null,
+        ];
     }
 
     /**
@@ -480,82 +653,13 @@ class Plugin extends DAV\ServerPlugin
      */
     public function validateFilters($vcardData, array $filters, $test)
     {
-        if (!$filters) {
-            return true;
-        }
-        $vcard = VObject\Reader::read($vcardData);
-
-        foreach ($filters as $filter) {
-            $isDefined = isset($vcard->{$filter['name']});
-            if ($filter['is-not-defined']) {
-                if ($isDefined) {
-                    $success = false;
-                } else {
-                    $success = true;
-                }
-            } elseif ((!$filter['param-filters'] && !$filter['text-matches']) || !$isDefined) {
-                // We only need to check for existence
-                $success = $isDefined;
-            } else {
-                $vProperties = $vcard->select($filter['name']);
-
-                $results = [];
-                if ($filter['param-filters']) {
-                    $results[] = $this->validateParamFilters($vProperties, $filter['param-filters'], $filter['test']);
-                }
-                if ($filter['text-matches']) {
-                    $texts = [];
-                    foreach ($vProperties as $vProperty) {
-                        $texts[] = $vProperty->getValue();
-                    }
-
-                    $results[] = $this->validateTextMatches($texts, $filter['text-matches'], $filter['test']);
-                }
-
-                if (1 === count($results)) {
-                    $success = $results[0];
-                } else {
-                    if ('anyof' === $filter['test']) {
-                        $success = $results[0] || $results[1];
-                    } else {
-                        $success = $results[0] && $results[1];
-                    }
-                }
-            } // else
-
-            // There are two conditions where we can already determine whether
-            // or not this filter succeeds.
-            if ('anyof' === $test && $success) {
-                // Destroy circular references to PHP will GC the object.
-                $vcard->destroy();
-
-                return true;
-            }
-            if ('allof' === $test && !$success) {
-                // Destroy circular references to PHP will GC the object.
-                $vcard->destroy();
-
-                return false;
-            }
-        } // foreach
-
-        // Destroy circular references to PHP will GC the object.
-        $vcard->destroy();
-
-        // If we got all the way here, it means we haven't been able to
-        // determine early if the test failed or not.
-        //
-        // This implies for 'anyof' that the test failed, and for 'allof' that
-        // we succeeded. Sounds weird, but makes sense.
-        return 'allof' === $test;
+        return (new AddressBookQueryValidator())->validate($vcardData, $filters, $test);
     }
 
     /**
      * Validates if a param-filter can be applied to a specific property.
      *
-     * @todo currently we're only validating the first parameter of the passed
-     *       property. Any subsequence parameters with the same name are
-     *       ignored.
+     * @deprecated use AddressBookQueryValidator::validateParamFilters()
      *
      * @param string $test
      *
@@ -563,67 +667,13 @@ class Plugin extends DAV\ServerPlugin
      */
     protected function validateParamFilters(array $vProperties, array $filters, $test)
     {
-        foreach ($filters as $filter) {
-            $isDefined = false;
-            foreach ($vProperties as $vProperty) {
-                $isDefined = isset($vProperty[$filter['name']]);
-                if ($isDefined) {
-                    break;
-                }
-            }
-
-            if ($filter['is-not-defined']) {
-                if ($isDefined) {
-                    $success = false;
-                } else {
-                    $success = true;
-                }
-
-                // If there's no text-match, we can just check for existence
-            } elseif (!$filter['text-match'] || !$isDefined) {
-                $success = $isDefined;
-            } else {
-                $success = false;
-                foreach ($vProperties as $vProperty) {
-                    // If we got all the way here, we'll need to validate the
-                    // text-match filter.
-                    if (isset($vProperty[$filter['name']])) {
-                        $success = DAV\StringUtil::textMatch(
-                            $vProperty[$filter['name']]->getValue(),
-                            $filter['text-match']['value'],
-                            $filter['text-match']['collation'],
-                            $filter['text-match']['match-type']
-                        );
-                        if ($filter['text-match']['negate-condition']) {
-                            $success = !$success;
-                        }
-                    }
-                    if ($success) {
-                        break;
-                    }
-                }
-            } // else
-
-            // There are two conditions where we can already determine whether
-            // or not this filter succeeds.
-            if ('anyof' === $test && $success) {
-                return true;
-            }
-            if ('allof' === $test && !$success) {
-                return false;
-            }
-        }
-
-        // If we got all the way here, it means we haven't been able to
-        // determine early if the test failed or not.
-        //
-        // This implies for 'anyof' that the test failed, and for 'allof' that
-        // we succeeded. Sounds weird, but makes sense.
-        return 'allof' === $test;
+        return (new AddressBookQueryValidator())->validateParamFilters($vProperties, $filters, $test);
     }
 
     /**
      * Validates if a text-filter can be applied to a specific property.
+     *
+     * @deprecated use AddressBookQueryValidator::validateTextMatches()
      *
      * @param string $test
      *
@@ -631,35 +681,7 @@ class Plugin extends DAV\ServerPlugin
      */
     protected function validateTextMatches(array $texts, array $filters, $test)
     {
-        foreach ($filters as $filter) {
-            $success = false;
-            foreach ($texts as $haystack) {
-                $success = DAV\StringUtil::textMatch($haystack, $filter['value'], $filter['collation'], $filter['match-type']);
-                if ($filter['negate-condition']) {
-                    $success = !$success;
-                }
-
-                // Breaking on the first match
-                if ($success) {
-                    break;
-                }
-            }
-
-            if ($success && 'anyof' === $test) {
-                return true;
-            }
-
-            if (!$success && 'allof' == $test) {
-                return false;
-            }
-        }
-
-        // If we got all the way here, it means we haven't been able to
-        // determine early if the test failed or not.
-        //
-        // This implies for 'anyof' that the test failed, and for 'allof' that
-        // we succeeded. Sounds weird, but makes sense.
-        return 'allof' === $test;
+        return (new AddressBookQueryValidator())->validateTextMatches($texts, $filters, $test);
     }
 
     /**

@@ -170,6 +170,13 @@ class Mock extends AbstractBackend
 
         $data = $this->cards[$addressBookId][$cardUri];
 
+        if (is_resource($data)) {
+            return [
+                'uri' => $cardUri,
+                'carddata' => $data,
+            ];
+        }
+
         return [
             'uri' => $cardUri,
             'carddata' => $data,

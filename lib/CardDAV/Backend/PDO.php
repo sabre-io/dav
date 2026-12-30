@@ -17,7 +17,7 @@ use Sabre\DAV\PropPatch;
  * @author Evert Pot (http://evertpot.com/)
  * @license http://sabre.io/license/ Modified BSD License
  */
-class PDO extends AbstractBackend implements SyncSupport
+class PDO extends AbstractBackend implements SyncSupport, QuerySupport
 {
     /**
      * PDO connection.
@@ -286,6 +286,85 @@ class PDO extends AbstractBackend implements SyncSupport
         }
 
         return $result;
+    }
+
+    /**
+     * Performs an addressbook-query on the specified addressbook.
+     *
+     * Cards are returned ordered by id. The cursor is the id of the last
+     * returned card.
+     *
+     * @param mixed       $addressBookId
+     * @param string      $test
+     * @param int|null    $limit
+     * @param string|null $cursor
+     *
+     * @return array
+     */
+    public function addressBookQuery($addressBookId, array $filters, $test = 'anyof', $limit = null, $cursor = null)
+    {
+        if (null !== $limit && $limit < 1) {
+            throw new \InvalidArgumentException('The limit must be null or at least 1');
+        }
+        // The round trip through int also rejects values that overflow.
+        if (null !== $cursor && (!ctype_digit((string) $cursor) || (string) (int) $cursor !== (string) $cursor)) {
+            throw new DAV\Exception\BadRequest('Invalid cursor');
+        }
+
+        $validator = new CardDAV\AddressBookQueryValidator();
+        $columns = $filters ? 'id, uri, carddata' : 'id, uri';
+        if ($filters) {
+            $batchSize = 100;
+        } else {
+            $batchSize = null === $limit ? null : min($limit, 900) + 1;
+        }
+
+        $uris = [];
+        $lastId = null === $cursor ? 0 : (int) $cursor;
+        $lastReturnedId = null;
+        do {
+            // The id is an integer literal and not a parameter, because
+            // PostgreSQL rejects parameters outside the range of the column.
+            $query = 'SELECT '.$columns.' FROM '.$this->cardsTableName.' WHERE addressbookid = ? AND id > '.$lastId.' ORDER BY id';
+            if (null !== $batchSize) {
+                $query .= ' LIMIT '.(int) $batchSize;
+            }
+            $stmt = $this->pdo->prepare($query);
+            $stmt->execute([$addressBookId]);
+
+            $rowCount = 0;
+            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                ++$rowCount;
+                $lastId = (int) $row['id'];
+
+                if ($filters) {
+                    $cardData = $row['carddata'];
+                    if (is_resource($cardData)) {
+                        $cardData = stream_get_contents($cardData);
+                    }
+                    if (!$validator->validate($cardData, $filters, $test)) {
+                        continue;
+                    }
+                }
+                if (null !== $limit && count($uris) >= $limit) {
+                    $stmt->closeCursor();
+
+                    return [
+                        'uris' => $uris,
+                        'truncated' => true,
+                        'cursor' => (string) $lastReturnedId,
+                    ];
+                }
+                $uris[] = $row['uri'];
+                $lastReturnedId = $lastId;
+            }
+        } while (null !== $batchSize && $rowCount === $batchSize);
+
+        return [
+            'uris' => $uris,
+            'truncated' => false,
+            'cursor' => null,
+        ];
     }
 
     /**

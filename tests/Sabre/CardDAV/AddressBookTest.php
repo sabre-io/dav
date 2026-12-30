@@ -168,4 +168,101 @@ class AddressBookTest extends \PHPUnit\Framework\TestCase
         $ab = new AddressBook($backend, ['id' => 1, '{http://sabredav.org/ns}sync-token' => 2]);
         self::assertEquals(2, $ab->getSyncToken());
     }
+
+    public function testGetMultipleChildrenSkipsMissing()
+    {
+        $backend = $this->getMockBuilder(Backend\Mock::class)->onlyMethods(['getCard'])->getMock();
+        $backend->method('getCard')->willReturnCallback(function ($addressBookId, $uri) {
+            return 'gone' === $uri ? false : ['uri' => $uri, 'carddata' => 'x'];
+        });
+        $ab = new AddressBook($backend, ['id' => 'foo', 'uri' => 'book1', 'principaluri' => 'principals/user1']);
+
+        $children = $ab->getMultipleChildren(['card1', 'gone']);
+        self::assertCount(1, $children);
+        self::assertEquals('card1', $children[0]->getName());
+    }
+
+    public function testAddressBookQueryLimitAndCursor()
+    {
+        $backend = new Backend\Mock([], [
+            'foo' => [
+                'c' => "BEGIN:VCARD\nVERSION:3.0\nUID:3\nEND:VCARD",
+                'a' => "BEGIN:VCARD\nVERSION:3.0\nUID:1\nEND:VCARD",
+                'b' => "BEGIN:VCARD\nVERSION:3.0\nUID:2\nEND:VCARD",
+            ],
+        ]);
+        $ab = new AddressBook($backend, ['id' => 'foo', 'principaluri' => 'principals/user1']);
+
+        self::assertEquals([
+            'uris' => ['a', 'b'],
+            'truncated' => true,
+            'cursor' => 'b',
+        ], $ab->addressBookQuery([], 'anyof', 2));
+
+        self::assertEquals([
+            'uris' => ['c'],
+            'truncated' => false,
+            'cursor' => null,
+        ], $ab->addressBookQuery([], 'anyof', 2, 'b'));
+    }
+
+    public function testAddressBookQueryFilters()
+    {
+        $backend = new Backend\Mock([], [
+            'foo' => [
+                'a' => "BEGIN:VCARD\nVERSION:3.0\nUID:1\nFN:Alice\nEND:VCARD",
+                'b' => "BEGIN:VCARD\nVERSION:3.0\nUID:2\nEND:VCARD",
+                'c' => "BEGIN:VCARD\nVERSION:3.0\nUID:3\nFN:Carol\nEND:VCARD",
+            ],
+        ]);
+        $ab = new AddressBook($backend, ['id' => 'foo', 'principaluri' => 'principals/user1']);
+        $filters = [
+            ['name' => 'fn', 'is-not-defined' => false, 'param-filters' => [], 'text-matches' => []],
+        ];
+
+        self::assertEquals([
+            'uris' => ['a', 'c'],
+            'truncated' => false,
+            'cursor' => null,
+        ], $ab->addressBookQuery($filters, 'anyof'));
+
+        self::assertEquals([
+            'uris' => ['a'],
+            'truncated' => true,
+            'cursor' => 'a',
+        ], $ab->addressBookQuery($filters, 'anyof', 1));
+    }
+
+    public function testAddressBookQueryInvalidLimit()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $backend = new Backend\Mock([], [
+            'foo' => [
+                'a' => "BEGIN:VCARD\nVERSION:3.0\nUID:1\nEND:VCARD",
+            ],
+        ]);
+        $ab = new AddressBook($backend, ['id' => 'foo', 'principaluri' => 'principals/user1']);
+        $ab->addressBookQuery([], 'anyof', 0);
+    }
+
+    public function testAddressBookQueryDelegatesToBackend()
+    {
+        $filters = [
+            ['name' => 'fn', 'is-not-defined' => false, 'param-filters' => [], 'text-matches' => []],
+        ];
+        $expected = [
+            'uris' => ['card1'],
+            'truncated' => true,
+            'cursor' => '7',
+        ];
+
+        $backend = $this->createMock(Backend\QuerySupport::class);
+        $backend->expects(self::once())
+            ->method('addressBookQuery')
+            ->with('foo', $filters, 'allof', 5, '3')
+            ->willReturn($expected);
+        $ab = new AddressBook($backend, ['id' => 'foo', 'principaluri' => 'principals/user1']);
+
+        self::assertEquals($expected, $ab->addressBookQuery($filters, 'allof', 5, '3'));
+    }
 }

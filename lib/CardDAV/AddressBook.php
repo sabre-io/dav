@@ -16,7 +16,7 @@ use Sabre\DAVACL;
  * @author Evert Pot (http://evertpot.com/)
  * @license http://sabre.io/license/ Modified BSD License
  */
-class AddressBook extends DAV\Collection implements IAddressBook, DAV\IProperties, DAVACL\IACL, DAV\Sync\ISyncCollection, DAV\IMultiGet
+class AddressBook extends DAV\Collection implements IAddressBookQuery, DAV\IProperties, DAVACL\IACL, DAV\Sync\ISyncCollection, DAV\IMultiGet
 {
     use DAVACL\ACLTrait;
 
@@ -102,11 +102,97 @@ class AddressBook extends DAV\Collection implements IAddressBook, DAV\IPropertie
         $objs = $this->carddavBackend->getMultipleCards($this->addressBookInfo['id'], $paths);
         $children = [];
         foreach ($objs as $obj) {
+            if (!$obj) {
+                // Backends may return false for cards that don't exist.
+                continue;
+            }
             $obj['acl'] = $this->getChildACL();
             $children[] = new Card($this->carddavBackend, $this->addressBookInfo, $obj);
         }
 
         return $children;
+    }
+
+    /**
+     * Performs an addressbook-query on the contents of this addressbook.
+     *
+     * If the backend does not implement Backend\QuerySupport, cards are
+     * filtered here in batches, ordered by uri. The cursor is the url-encoded
+     * uri of the last returned card.
+     *
+     * @param string      $test
+     * @param int|null    $limit
+     * @param string|null $cursor
+     *
+     * @return array
+     */
+    public function addressBookQuery(array $filters, $test = 'anyof', $limit = null, $cursor = null)
+    {
+        if (null !== $limit && $limit < 1) {
+            throw new \InvalidArgumentException('The limit must be null or at least 1');
+        }
+        if ($this->carddavBackend instanceof Backend\QuerySupport) {
+            return $this->carddavBackend->addressBookQuery($this->addressBookInfo['id'], $filters, $test, $limit, $cursor);
+        }
+
+        $after = null;
+        if (null !== $cursor) {
+            $after = rawurldecode($cursor);
+            if (rawurlencode($after) !== $cursor) {
+                throw new DAV\Exception\BadRequest('Invalid cursor');
+            }
+        }
+
+        $cards = [];
+        foreach ($this->carddavBackend->getCards($this->addressBookInfo['id']) as $card) {
+            if (null === $after || strcmp($card['uri'], $after) > 0) {
+                $cards[$card['uri']] = $card;
+            }
+        }
+        ksort($cards, SORT_STRING);
+
+        $validator = new AddressBookQueryValidator();
+        $uris = [];
+        foreach (array_chunk(array_keys($cards), 100) as $chunk) {
+            if ($filters) {
+                $missing = [];
+                foreach ($chunk as $uri) {
+                    if (!isset($cards[$uri]['carddata'])) {
+                        $missing[] = (string) $uri;
+                    }
+                }
+                if ($missing) {
+                    foreach ($this->carddavBackend->getMultipleCards($this->addressBookInfo['id'], $missing) as $card) {
+                        if ($card) {
+                            $cards[$card['uri']] = $card;
+                        }
+                    }
+                }
+            }
+
+            foreach ($chunk as $uri) {
+                $card = $cards[$uri];
+                unset($cards[$uri]);
+
+                if ($filters && (!isset($card['carddata']) || !$validator->validate($card['carddata'], $filters, $test))) {
+                    continue;
+                }
+                if (null !== $limit && count($uris) >= $limit) {
+                    return [
+                        'uris' => $uris,
+                        'truncated' => true,
+                        'cursor' => rawurlencode(end($uris)),
+                    ];
+                }
+                $uris[] = (string) $uri;
+            }
+        }
+
+        return [
+            'uris' => $uris,
+            'truncated' => false,
+            'cursor' => null,
+        ];
     }
 
     /**

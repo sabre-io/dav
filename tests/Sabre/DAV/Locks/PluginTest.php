@@ -121,7 +121,7 @@ class PluginTest extends DAV\AbstractServerTestCase
     </D:owner>
 </D:lockinfo>');
 
-        $this->server->setBaseUri('baseuri');
+        $this->server->setBaseUri('/baseuri');
         $this->server->httpRequest = $request;
         $this->server->exec();
 
@@ -131,7 +131,7 @@ class PluginTest extends DAV\AbstractServerTestCase
         $xml->registerXPathNamespace('d', 'urn:DAV');
 
         $lockRoot = $xml->xpath('/d:prop/d:lockdiscovery/d:activelock/d:lockroot/d:href');
-        self::assertEquals('baseuri/test.txt', (string) $lockRoot[0]);
+        self::assertEquals('/baseuri/test.txt', (string) $lockRoot[0]);
     }
 
     /**

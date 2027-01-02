@@ -34,7 +34,7 @@ php {$argv[0]} sqlite:data/sabredav.db
 
 HELLO;
 
-    exit;
+    exit();
 }
 
 // There's a bunch of places where the autoloader could be, so we'll try all of
@@ -149,7 +149,7 @@ $stmt1 = $pdo->prepare('INSERT INTO propertystorage (path, name, valuetype, valu
 while ($row = $result->fetch(PDO::FETCH_ASSOC)) {
     // Inserting the new record
     $stmt1->execute([
-        'addressbooks/'.\Sabre\Uri\split($row['uri'])[1],
+        'addressbooks/'.Sabre\Uri\split($row['uri'])[1],
         '{http://calendarserver.org/ns/}me-card',
         serialize(new Sabre\DAV\Xml\Property\Href($row['vcardurl'])),
     ]);

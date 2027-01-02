@@ -32,10 +32,10 @@
     },
     "require-dev" : {
         "ext-sqlite3": "*",
-        "friendsofphp/php-cs-fixer": "^3.95",
-        "monolog/monolog": "^2.9",
-        "phpstan/phpstan": "^2.2",
-        "phpstan/phpstan-phpunit": "^2.0",
+        "friendsofphp/php-cs-fixer": "^3.96",
+        "monolog/monolog": "^2.11",
+        "phpstan/phpstan": "^2.4",
+        "phpstan/phpstan-phpunit": "^2.1",
         "phpunit/phpunit": "^9.6"
     },
     "suggest" : {

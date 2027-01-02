@@ -412,7 +412,10 @@ class Client extends HTTP\Client
      *
      * @return array
      *
-     * @throws HTTP\ClientException, in case a curl error occurred
+     * If a curl error occurred
+     *
+     * @throws HTTP\ClientException
+     * @throws HTTP\ClientHttpException
      */
     public function request($method, $url = '', $body = null, array $headers = [])
     {
